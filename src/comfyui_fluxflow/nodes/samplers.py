@@ -161,7 +161,14 @@ class FluxFlowSampler:
             num_train_timesteps=1000,
             prediction_type=prediction_type,
         )
-        scheduler_obj.set_timesteps(steps, device=device)
+        if scheduler == "LCM":
+            # LCM defaults original_inference_steps=50 and rejects steps above it.
+            original = max(int(scheduler_obj.config.original_inference_steps), steps)
+            scheduler_obj.set_timesteps(steps, device=device, original_inference_steps=original)
+        else:
+            scheduler_obj.set_timesteps(steps, device=device)
+        # Second-order schedulers (Heun, KDPM2*) expose ~2*steps-1 timesteps.
+        total_iters = len(scheduler_obj.timesteps)
 
         # Separate latent tokens and HW vector
         hw_vec = latent[:, -1:, :].clone()
@@ -262,9 +269,9 @@ class FluxFlowSampler:
                 else:
                     lat = step_output
 
-                if (i + 1) % max(1, steps // 10) == 0 or i == 0 or i == steps - 1:
+                if (i + 1) % max(1, total_iters // 10) == 0 or i == 0 or i == total_iters - 1:
                     cfg_status = f" [CFG={guidance_scale:.1f}]" if use_cfg else ""
-                    print(f"  Step {i+1}/{steps} (t={int(t.item())}){cfg_status}")
+                    print(f"  Step {i+1}/{total_iters} (t={int(t.item())}){cfg_status}")
 
         # Reconstruct full latent
         denoised_latent = torch.cat([lat, hw_vec], dim=1)

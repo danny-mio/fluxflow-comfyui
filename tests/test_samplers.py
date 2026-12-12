@@ -263,3 +263,21 @@ class TestCfgNull:
 
     def test_falls_back_to_zeros(self):
         assert torch.count_nonzero(self._run(None)) == 0
+
+
+class TestSchedulerStepCounts:
+    """LCM must accept steps > 50; second-order schedulers must run to completion."""
+
+    @pytest.mark.parametrize(
+        "name", ["LCM", "KDPM2Discrete", "KDPM2AncestralDiscrete", "HeunDiscrete"]
+    )
+    def test_high_step_count_runs(self, name):
+        proc = _TextAwareProcessor()
+        model = Mock()
+        model.flow_processor = proc
+        model.parameters.side_effect = lambda: iter(list(proc.parameters()))
+        text = (torch.rand(1, 3, 4), torch.ones(1, 3, dtype=torch.bool))
+        (out,) = FluxFlowSampler().sample(
+            model, torch.rand(1, 4, 4), text, steps=100, scheduler=name
+        )
+        assert torch.isfinite(out).all()
