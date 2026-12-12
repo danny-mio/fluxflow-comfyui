@@ -181,3 +181,49 @@ class TestFluxFlowSamplerDtype:
 
         with pytest.raises(RuntimeError):
             flow_processor(packed, text_seq, text_mask, timesteps)
+
+
+class _TextAwareProcessor(torch.nn.Module):
+    """Output depends on text_seq so cond/uncond differ; counts forward calls."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.w = torch.nn.Parameter(torch.ones(1))
+        self.calls = 0
+
+    def forward(self, packed, text_seq, text_mask, timesteps):
+        self.calls += 1
+        return packed * 0.5 + text_seq.mean(dim=(1, 2)).view(-1, 1, 1)
+
+
+class TestBatchedCfg:
+    """CFG cond+uncond run as one B=2 forward and match the two-pass result."""
+
+    def _run(self, neg_tokens):
+        proc = _TextAwareProcessor()
+        model = Mock()
+        model.flow_processor = proc
+        model.parameters.side_effect = lambda: iter(list(proc.parameters()))
+        g = torch.Generator().manual_seed(0)
+        latent = torch.rand(1, 4, 4, generator=g)
+        text = (torch.rand(1, 3, 4, generator=g), torch.ones(1, 3, dtype=torch.bool))
+        neg = (torch.zeros(1, neg_tokens, 4), torch.ones(1, neg_tokens, dtype=torch.bool))
+        (out,) = FluxFlowSampler().sample(
+            model,
+            latent,
+            text,
+            steps=3,
+            scheduler="DPMSolverMultistep",
+            seed=1,
+            use_cfg=True,
+            guidance_scale=3.0,
+            negative_text=neg,
+        )
+        return out, proc.calls
+
+    def test_batched_matches_two_pass_and_halves_calls(self):
+        batched, calls_b = self._run(neg_tokens=3)  # same shape -> batched
+        two_pass, calls_t = self._run(neg_tokens=2)  # shape differs -> two passes
+        assert calls_b == 3
+        assert calls_t == 6
+        assert torch.allclose(batched, two_pass)

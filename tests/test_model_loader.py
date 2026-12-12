@@ -143,14 +143,23 @@ class TestFluxFlowModelLoaderMetadata:
 class TestFluxFlowModelLoaderLoadModel:
     """Tests for load_model method (mocked)."""
 
+    @patch(
+        "comfyui_fluxflow.nodes.model_loader.load_versioned_checkpoint",
+        side_effect=ValueError("not a versioned checkpoint"),
+    )
     @patch("comfyui_fluxflow.nodes.model_loader.get_model_info")
     @patch("comfyui_fluxflow.nodes.model_loader.safetensors.torch.load_file")
     @patch("comfyui_fluxflow.nodes.model_loader.AutoTokenizer.from_pretrained")
     @patch("comfyui_fluxflow.nodes.model_loader.parse_device")
     def test_load_model_calls_get_model_info(
-        self, mock_parse_device, mock_tokenizer, mock_load_file, mock_get_model_info
+        self,
+        mock_parse_device,
+        mock_tokenizer,
+        mock_load_file,
+        mock_get_model_info,
+        mock_load_versioned,
     ):
-        """load_model should call get_model_info to detect config."""
+        """Non-versioned checkpoints fall back to get_model_info for config detection."""
         # Setup mocks
         mock_get_model_info.return_value = {
             "vae_dim": 128,
@@ -161,7 +170,7 @@ class TestFluxFlowModelLoaderLoadModel:
             "max_hw": 1024,
             "compression_ratio": 8,
         }
-        mock_parse_device.return_value = "cpu"
+        mock_parse_device.return_value = torch.device("cpu")
         mock_load_file.return_value = {}
 
         mock_tokenizer_obj = Mock()
@@ -197,7 +206,7 @@ class TestFluxFlowModelLoaderLoadModel:
             "max_hw": 512,
             "compression_ratio": 4,
         }
-        mock_parse_device.return_value = "cpu"
+        mock_parse_device.return_value = torch.device("cpu")
         mock_load_file.return_value = {}
 
         mock_tokenizer_obj = Mock()
@@ -231,7 +240,7 @@ class TestFluxFlowModelLoaderLoadModel:
             "max_hw": 1024,
             "compression_ratio": 8,
         }
-        mock_parse_device.return_value = "cpu"
+        mock_parse_device.return_value = torch.device("cpu")
         mock_load_file.return_value = {}
 
         mock_tokenizer_obj = Mock()
@@ -265,7 +274,7 @@ class TestFluxFlowModelLoaderLoadModel:
             "max_hw": 1024,
             "compression_ratio": 8,
         }
-        mock_parse_device.return_value = "cpu"
+        mock_parse_device.return_value = torch.device("cpu")
         mock_load_file.return_value = {}
 
         mock_tokenizer_obj = Mock()

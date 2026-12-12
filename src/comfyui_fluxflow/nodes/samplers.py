@@ -166,6 +166,11 @@ class FluxFlowSampler:
         # Separate latent tokens and HW vector
         hw_vec = latent[:, -1:, :].clone()
         lat = latent[:, :-1, :].clone()
+        # Sigma-space schedulers (Euler/Heun/KDPM2) start from noise * init_noise_sigma
+        # (1.0 for DDPM-style schedulers, so this is a no-op there).
+        init_sigma = float(getattr(scheduler_obj, "init_noise_sigma", 1.0))
+        if init_sigma != 1.0:
+            lat = lat * init_sigma
 
         # Prepare negative conditioning for CFG
         neg_seq = None
@@ -185,8 +190,19 @@ class FluxFlowSampler:
                 neg_seq = to_model_dtype(neg_seq.to(device), model.flow_processor)
                 neg_mask = neg_mask.to(device)
 
+        # Batch cond+uncond into one forward when shapes allow it.
+        batch_cfg = (
+            neg_seq is not None
+            and neg_seq.shape == text_seq.shape
+            and neg_mask.shape == text_mask.shape
+        )
+        cfg_seq = cfg_mask = None
+        if batch_cfg:
+            cfg_seq = torch.cat([text_seq, neg_seq], dim=0)
+            cfg_mask = torch.cat([text_mask, neg_mask], dim=0)
+
         # Denoising loop
-        with torch.no_grad():
+        with torch.inference_mode():
             for i, t in enumerate(scheduler_obj.timesteps):
                 # Create timestep batch
                 t_batch = torch.full(
@@ -195,19 +211,31 @@ class FluxFlowSampler:
                 t_batch = to_model_dtype(t_batch, model.flow_processor)
 
                 # Prepare input for flow processor
-                full_input = torch.cat([lat, hw_vec], dim=1)
+                # Sigma-space schedulers need x / sqrt(sigma^2 + 1) as model input.
+                lat_in = lat
+                if hasattr(scheduler_obj, "scale_model_input"):
+                    lat_in = scheduler_obj.scale_model_input(lat, t)
+                full_input = torch.cat([lat_in, hw_vec], dim=1)
 
                 if use_cfg and guidance_scale > 1.0:
-                    # CFG: Dual-pass sampling
-                    model_out_cond = _call_flow_processor(
-                        model.flow_processor, full_input, text_seq, text_mask, t_batch
-                    )
-                    v_cond = model_out_cond[:, :-1, :]
-
-                    model_out_uncond = _call_flow_processor(
-                        model.flow_processor, full_input, neg_seq, neg_mask, t_batch
-                    )
-                    v_uncond = model_out_uncond[:, :-1, :]
+                    if batch_cfg:
+                        # One B=2N forward: [cond; uncond] (halves kernel launches).
+                        n = lat.size(0)
+                        out = _call_flow_processor(
+                            model.flow_processor,
+                            torch.cat([full_input, full_input], dim=0),
+                            cfg_seq,
+                            cfg_mask,
+                            torch.cat([t_batch, t_batch], dim=0),
+                        )
+                        v_cond, v_uncond = out[:n, :-1, :], out[n:, :-1, :]
+                    else:
+                        v_cond = _call_flow_processor(
+                            model.flow_processor, full_input, text_seq, text_mask, t_batch
+                        )[:, :-1, :]
+                        v_uncond = _call_flow_processor(
+                            model.flow_processor, full_input, neg_seq, neg_mask, t_batch
+                        )[:, :-1, :]
 
                     # Apply guidance: v_guided = v_uncond + guidance_scale * (v_cond - v_uncond)
                     model_out_lat = v_uncond + guidance_scale * (v_cond - v_uncond)
@@ -219,9 +247,7 @@ class FluxFlowSampler:
                     model_out_lat = model_out[:, :-1, :]
 
                 # Scheduler step
-                step_output = scheduler_obj.step(
-                    model_output=model_out_lat, timestep=int(t.item()), sample=lat
-                )
+                step_output = scheduler_obj.step(model_output=model_out_lat, timestep=t, sample=lat)
 
                 # Handle both diffusers (.prev_sample) and standalone (tensor)
                 if hasattr(step_output, "prev_sample"):

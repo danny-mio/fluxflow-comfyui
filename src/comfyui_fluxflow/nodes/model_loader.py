@@ -145,6 +145,16 @@ class FluxFlowModelLoader:
                         ),
                     },
                 ),
+                "compile_flow": (
+                    "BOOLEAN",
+                    {
+                        "default": False,
+                        "tooltip": (
+                            "torch.compile the flow processor (in place): faster sampling "
+                            "after a slow first run per resolution"
+                        ),
+                    },
+                ),
                 "tokenizer_name": (
                     "STRING",
                     {
@@ -184,6 +194,7 @@ class FluxFlowModelLoader:
         tokenizer_name: str = "distilbert-base-uncased",
         text_encoder_path: str = "",
         compile_activations: bool = False,
+        compile_flow: bool = False,
     ):
         """Load the model (see `_load`); optionally torch.compile Pad\u00e9 activations.
 
@@ -201,6 +212,13 @@ class FluxFlowModelLoader:
         )
         if compile_activations and _has_pade_activations(result[0]):
             compile_pade_activations()
+        model, text_encoder = result[0], result[1]
+        # Inference only: freeze weights, allow TF32/bf16-friendly matmul kernels.
+        for module in (model, text_encoder):
+            module.requires_grad_(False)
+        torch.set_float32_matmul_precision("high")
+        if compile_flow:
+            model.flow_processor.compile(dynamic=True)
         return result
 
     def _load(  # noqa: C901

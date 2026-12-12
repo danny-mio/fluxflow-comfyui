@@ -132,3 +132,29 @@ class TestFluxFlowVAEDecodeDtype:
 
         with pytest.raises(RuntimeError):
             expander(latent)
+
+
+class TestEmptyLatentDtype:
+    """EmptyLatent follows the loaded model's dtype; noise is seed-stable across dtypes."""
+
+    @staticmethod
+    def _model(dtype):
+        comp = torch.nn.Conv2d(3, 4, kernel_size=1, dtype=dtype)
+        comp.d_model, comp.downscales, comp.max_hw = 4, 2, 1024
+        model = Mock()
+        model.compressor = comp
+        return model
+
+    def test_latent_matches_model_dtype(self):
+        from comfyui_fluxflow.nodes.latent_ops import FluxFlowEmptyLatent
+
+        for dt in (torch.float32, torch.bfloat16, torch.float16):
+            (lat,) = FluxFlowEmptyLatent().generate_latent(self._model(dt), 64, 64, 1, 7)
+            assert lat.dtype == dt
+
+    def test_noise_same_across_dtypes(self):
+        from comfyui_fluxflow.nodes.latent_ops import FluxFlowEmptyLatent
+
+        (a,) = FluxFlowEmptyLatent().generate_latent(self._model(torch.float32), 64, 64, 1, 7)
+        (b,) = FluxFlowEmptyLatent().generate_latent(self._model(torch.bfloat16), 64, 64, 1, 7)
+        assert torch.allclose(a, b.float(), atol=0.05, rtol=0.01)

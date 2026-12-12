@@ -94,6 +94,10 @@ class FluxFlowEmptyLatent:
         # Pack latent
         latent = torch.cat([tokens, hw_vec], dim=1)  # [B, T+1, D+ctx]
 
+        # Noise is drawn in fp32 (seed-stable across dtypes), then cast to the
+        # dtype the loader selected for the model.
+        latent = to_model_dtype(latent, model.compressor)
+
         print(
             f"Generated latent: {latent.shape} for image size {width}x{height} "
             f"(latent: {H_lat}x{W_lat})"
