@@ -25,6 +25,7 @@ from fluxflow.models.pade_activation import (
     compile_pade_activations,
 )
 from fluxflow.models.pipeline import warn_if_latent_stats_uncalibrated
+from fluxflow.utils import build_cfg_null_pair
 from fluxflow.models.versioning import load_versioned_checkpoint
 from transformers import AutoTokenizer
 
@@ -217,6 +218,13 @@ class FluxFlowModelLoader:
         for module in (model, text_encoder):
             module.requires_grad_(False)
         torch.set_float32_matmul_precision("high")
+        # CFG null = encoded empty prompt (what training's cfg_dropout and sample
+        # generation use), not zeros: zeros is out-of-distribution and washes out CFG.
+        try:
+            model.cfg_null = build_cfg_null_pair(text_encoder, tokenizer_name=tokenizer_name)
+        except Exception as e:  # offline tokenizer, mocked encoder, ...
+            logger.warning(f"Could not build CFG null from empty prompt ({e}); using zeros")
+            model.cfg_null = None
         if compile_flow:
             model.flow_processor.compile(dynamic=True)
         return result

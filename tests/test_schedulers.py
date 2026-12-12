@@ -383,3 +383,25 @@ class TestSchedulerEdgeCases:
         """Should handle very high num_train_timesteps."""
         scheduler = create_scheduler("DDIM", num_train_timesteps=5000)
         assert scheduler is not None
+
+
+class TestTrainingNoiseSchedule:
+    """Every diffusers scheduler must share the training alphas_cumprod."""
+
+    @pytest.mark.parametrize(
+        "name", ["DDIM", "DDPM", "EulerDiscrete", "DEISMultistep", "UniPCMultistep", "HeunDiscrete"]
+    )
+    def test_alphas_cumprod_matches_training(self, name):
+        import torch
+        from diffusers import DPMSolverMultistepScheduler
+
+        ref = DPMSolverMultistepScheduler(
+            beta_schedule="scaled_linear", beta_start=0.00085, beta_end=0.012
+        ).alphas_cumprod
+        sched = create_scheduler(name, prediction_type="v_prediction")
+        assert torch.allclose(torch.as_tensor(sched.alphas_cumprod), ref)
+
+    def test_ddim_uses_trailing_spacing(self):
+        sched = create_scheduler("DDIM", prediction_type="v_prediction")
+        sched.set_timesteps(10)
+        assert int(sched.timesteps[0]) == 999

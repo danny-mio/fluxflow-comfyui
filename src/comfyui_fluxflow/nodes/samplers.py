@@ -177,9 +177,16 @@ class FluxFlowSampler:
         neg_mask = None
         if use_cfg and guidance_scale > 1.0:
             if negative_text is None:
-                # Null condition: zero embeddings, reuse positive mask shape.
-                neg_seq = torch.zeros_like(text_seq)
-                neg_mask = text_mask.clone()
+                # Null condition: encoded empty prompt (as in training samples).
+                null = getattr(model, "cfg_null", None)
+                if isinstance(null, tuple) and null[0].shape[1:] == text_seq.shape[1:]:
+                    neg_seq = to_model_dtype(null[0].to(device), model.flow_processor)
+                    neg_seq = neg_seq.expand(text_seq.size(0), -1, -1).contiguous()
+                    neg_mask = null[1].to(device).expand(text_mask.size(0), -1).contiguous()
+                else:
+                    print("  WARNING: no encoded empty-prompt CFG null; falling back to zeros")
+                    neg_seq = torch.zeros_like(text_seq)
+                    neg_mask = text_mask.clone()
             else:
                 if not (isinstance(negative_text, tuple) and len(negative_text) == 2):
                     raise TypeError(

@@ -5,6 +5,7 @@ Provides access to 12+ diffusers schedulers with sensible defaults.
 Falls back to standalone implementations if diffusers is broken.
 """
 
+import inspect
 from typing import Any, Dict, Optional, cast
 
 # Lazy import schedulers to avoid dependency conflicts
@@ -242,6 +243,18 @@ SCHEDULER_DEFAULTS = {
 }
 
 
+# Noise schedule the flow model was trained with (flow_trainer / visualization.py).
+# Every diffusers scheduler must use it, or its alphas_cumprod differ from training.
+TRAINING_SCHEDULE_DEFAULTS = {
+    "beta_schedule": "scaled_linear",
+    "beta_start": 0.00085,
+    "beta_end": 0.012,
+    "timestep_spacing": "trailing",
+}
+# LCM derives its own timestep grid from original_inference_steps.
+_NO_TRAILING_SPACING = {"LCM"}
+
+
 def get_scheduler_list() -> list:
     """Get list of available scheduler names for ComfyUI dropdowns."""
     return SCHEDULER_NAMES
@@ -296,6 +309,14 @@ def create_scheduler(
             num_train_timesteps=num_train_timesteps,
             prediction_type=config.get("prediction_type", "v_prediction"),
         )
+
+    # Align with the training noise schedule for every scheduler that accepts it.
+    accepted = set(inspect.signature(scheduler_cls.__init__).parameters)
+    for key, value in TRAINING_SCHEDULE_DEFAULTS.items():
+        if key == "timestep_spacing" and scheduler_name in _NO_TRAILING_SPACING:
+            continue
+        if key in accepted:
+            config.setdefault(key, value)
 
     return scheduler_cls(**config)
 

@@ -227,3 +227,39 @@ class TestBatchedCfg:
         assert calls_b == 3
         assert calls_t == 6
         assert torch.allclose(batched, two_pass)
+
+
+class TestCfgNull:
+    """Missing negative_text uses the model's encoded empty-prompt null, not zeros."""
+
+    def _run(self, cfg_null):
+        seen = {}
+
+        class _Proc(_TextAwareProcessor):
+            def forward(self, packed, text_seq, text_mask, timesteps):
+                seen["uncond"] = text_seq[-1].clone()
+                return super().forward(packed, text_seq, text_mask, timesteps)
+
+        proc = _Proc()
+        model = Mock()
+        model.flow_processor = proc
+        model.cfg_null = cfg_null
+        model.parameters.side_effect = lambda: iter(list(proc.parameters()))
+        text = (torch.rand(1, 3, 4), torch.ones(1, 3, dtype=torch.bool))
+        FluxFlowSampler().sample(
+            model,
+            torch.rand(1, 4, 4),
+            text,
+            steps=1,
+            scheduler="DDIM",
+            use_cfg=True,
+            guidance_scale=3.0,
+        )
+        return seen["uncond"]
+
+    def test_uses_encoded_null(self):
+        null = (torch.full((1, 3, 4), 0.7), torch.ones(1, 3, dtype=torch.bool))
+        assert torch.allclose(self._run(null), torch.full((3, 4), 0.7))
+
+    def test_falls_back_to_zeros(self):
+        assert torch.count_nonzero(self._run(None)) == 0
